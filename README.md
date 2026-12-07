@@ -209,6 +209,26 @@ x264 --preset slow --crf 23 --gpu-me 2 input.yuv --input-res 1280x720 -o out.264
 | `--gpu-me-device <int>` | `0` | GPU デバイス番号 |
 | `--gpu-lookahead <0-2>` | `0` | GPU ルックアヘッド (低解像度解析) モード: 0=オフ、1=exact (CPU 同一判断保証)、2=fast (実験的。GPU 提案ベクトルで探索短縮、出力は CPU と異なるが決定的) |
 
+### libx264 ABI と環境変数
+
+公開 `x264.h` はベースの x264 コミット `0480cb05fa188d` と**バイト単位で同一**
+です (`x264_param_t` と `X264_BUILD=165` も完全に一致)。GPU 設定は公開構造体に
+追加せず、内部用の `param->opaque` バッファとエンコーダ内部の `x264_t::gpu` に
+保持するため、stock ヘッダで構築されたアプリとの **libx264 ABI 互換性を構造体
+レベルで壊しません**。なお、構造体の途中や末尾にフィールドを追加する方式は、
+末尾追加でも stock ヘッダ側の確保サイズを超えるため ABI 互換になりません。
+
+既存 GUI 等で引数を追加できない場合は、以下の環境変数でも同じ設定ができます。
+**明示した CLI オプションが常に優先**され、環境変数は未指定の項目にだけ適用
+されます。
+
+| 環境変数 | 内容 |
+|---|---|
+| `X264_GPU_ME` | `--gpu-me` と同じ 0〜4 |
+| `X264_GPU_LOOKAHEAD` | `--gpu-lookahead` と同じ 0〜2 |
+| `X264_GPU_BACKEND` | `auto` / `cuda` / `opencl`、または 0 / 1 / 2 |
+| `X264_GPU_ME_RANGE` / `X264_GPU_ME_RADIUS` / `X264_GPU_ME_REFS` / `X264_GPU_ME_DEVICE` | 各 CLI オプションと同じ整数値 |
+
 ### 推奨構成
 
 - **`--me esa` / `--me tesa` (高画質志向) との組み合わせが最も効果的です。**
@@ -404,6 +424,7 @@ x264 [warning]: GPU lookahead: no usable GPU backend, falling back to CPU
 | GPU lookahead × 10-bit | ✅ medium `D0E5BD4F…` / placebo `C267975F…` が all-CPU 実行とビット一致 (10-bit SATD カーネル含む)。fast モードも 10-bit で決定的 (`EF87142A…`) |
 | GPU lookahead × GPU ME 同時使用 | ✅ `--gpu-me 2 --gpu-lookahead 1` で LA 部分のみ GPU/CPU を切り替えても同一ハッシュ (`D383AF1E…`) |
 | `--gpu-lookahead` 未指定時の不変条件 | ✅ g0 = `BEB55C36…`、m2 = `965066A7…`、m3 = `B3090B30…`、OpenCL m2 は全て従来値を維持 (オプション追加による出力変化なし) |
+| **libx264 ABI / 環境変数** | ✅ 公開 `x264.h` が upstream `0480cb05fa188d` とバイト一致。GPU 設定を `param->opaque` 内部へ移し、stock ABI を維持。`X264_GPU_ME` / `X264_GPU_LOOKAHEAD` の有効化、CLI の環境変数に対する優先も selftest で検証 |
 | NVENC (固定機能) との画質比較 | ✅ 5 レート帯すべてで少ないビットで高 SSIM/PSNR (BD-rate −33.6% / −40.7%) |
 | 品質ゲート (BD-rate × 3クリップ) | ✅ PASS (26比較。最悪 SSIM +1.92% は mode 3/4 の 1080p、mode 2 は +0.37% 以内) |
 | ヘッダ変更時の差分ビルド | ✅ `.d` が全インクルードヘッダを記録 (msvsdepend.sh 修正) |
@@ -583,8 +604,8 @@ x264_slicetype_frame_cost()
 | `common/gpu_cuda.cpp` | 新規。CUDA バックエンドのホスト側 (cudart + ドライバ API。カーネルロード、転送、キャッシュ、解析) |
 | `common/cuda_stub/cuda_runtime.h` | 新規。カーネルビルド用の最小 `cuda_runtime.h` (標準ライブラリを引き込まないため) |
 | `common/gpu_cl.c` | 新規。OpenCL バックエンド (CUDA と同一アルゴリズム・同一出力) |
-| `x264.h` | `x264_param_t.analyse` に `i_gpu_me*` を追加 |
-| `common/base.c` | 既定値・オプション解析・パラメータ文字列 |
+| `x264.h` | **公開構造体は stock と完全一致 (変更なし)**。GPU 設定は `param->opaque` の内部バッファと `x264_t::gpu` に保持し、libx264 ABI を維持 |
+| `common/base.c` | 既定値・オプション解析・パラメータ文字列。`opaque` 内の `x264_gpu_config_t` と環境変数 (`X264_GPU_*`) の処理 |
 | `common/frame.h` / `frame.c` | フレームごとの候補バッファ (`gpu_me`) と解放処理 |
 | `common/common.h` | エンコーダごとの GPU コンテキスト (`gpu_ctx`) |
 | `encoder/encoder.c` | GPU コンテキストの生成/破棄、`gpu_me_analyse()`、フォールバック警告 |
@@ -672,6 +693,11 @@ x264_slicetype_frame_cost()
   CPU 側のままです。さらに速度を伸ばすにはサブペル refine の GPU 化が必要で、
   補間・RDO 統合を含む大規模な取り組みになります (現行の候補生成方式では
   これ以上の大きな短縮は見込めません)。
+- **medium / slow は `--threads auto` でも全 GPU モードが遅い**ことを確認
+  (240f 720p: medium は me0 1.65 s に対し me3 1.97 s、slow は me0 2.43 s に
+  対し me3 2.88 s)。候補注入時の fpel 評価を `fpelcmp_x3/x4` にまとめる変更も
+  効果はありませんでした (出力は完全一致)。整数 MV 候補の追加だけでは、
+  medium のサブペル精密化・RDO・モード決定という支配的コストを削れないためです。
 - **GPU lookahead の内訳**: fast モードの GPU 準備は 1.2 ms/パス、CPU パスは
   1.5 ms/パス。GPU が置換できるのはパスあたり ~0.25 ms (fpel 探索) のみで、
   サブペル refine・bidir・skip/intra 判定が CPU 側の大半を占めます。

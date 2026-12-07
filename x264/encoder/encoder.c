@@ -1162,12 +1162,12 @@ static int validate_parameters( x264_t *h, int b_open )
     h->param.analyse.i_me_range = x264_clip3( h->param.analyse.i_me_range, 4, 1024 );
     if( h->param.analyse.i_me_range > 16 && h->param.analyse.i_me_method <= X264_ME_HEX )
         h->param.analyse.i_me_range = 16;
-    h->param.analyse.i_gpu_me = x264_clip3( h->param.analyse.i_gpu_me, 0, 4 );
-    h->param.analyse.i_gpu_la = x264_clip3( h->param.analyse.i_gpu_la, 0, 2 );
-    h->param.analyse.i_gpu_me_range = x264_clip3( h->param.analyse.i_gpu_me_range, 4, 128 );
-    h->param.analyse.i_gpu_me_radius = x264_clip3( h->param.analyse.i_gpu_me_radius, 0, 8 );
-    h->param.analyse.i_gpu_me_refs = x264_clip3( h->param.analyse.i_gpu_me_refs, 0, 4 );
-    h->param.analyse.i_gpu_me_backend = x264_clip3( h->param.analyse.i_gpu_me_backend, 0, 2 );
+    h->gpu.i_gpu_me = x264_clip3( h->gpu.i_gpu_me, 0, 4 );
+    h->gpu.i_gpu_la = x264_clip3( h->gpu.i_gpu_la, 0, 2 );
+    h->gpu.i_gpu_me_range = x264_clip3( h->gpu.i_gpu_me_range, 4, 128 );
+    h->gpu.i_gpu_me_radius = x264_clip3( h->gpu.i_gpu_me_radius, 0, 8 );
+    h->gpu.i_gpu_me_refs = x264_clip3( h->gpu.i_gpu_me_refs, 0, 4 );
+    h->gpu.i_gpu_me_backend = x264_clip3( h->gpu.i_gpu_me_backend, 0, 2 );
     if( h->param.analyse.i_me_method == X264_ME_TESA &&
         (h->mb.b_lossless || h->param.analyse.i_subpel_refine <= 1) )
         h->param.analyse.i_me_method = X264_ME_ESA;
@@ -1523,8 +1523,19 @@ x264_t *x264_encoder_open( x264_param_t *param, void *api )
 
     /* Create a copy of param */
     memcpy( &h->param, param, sizeof(x264_param_t) );
+#if HAVE_CUDA
+    h->gpu = *x264_gpu_config_get( param );
+    x264_gpu_config_apply_env( &h->gpu );
+#endif
     h->param.opaque = NULL;
     h->param.param_free = NULL;
+#if HAVE_CUDA
+    /* x264_param_string() only receives h->param, so retain a copy in its
+     * owned internal buffer as well (x264_param_cleanup frees it). */
+    x264_gpu_config_t *gpu_internal = x264_gpu_config_mutable( &h->param );
+    if( gpu_internal )
+        *gpu_internal = h->gpu;
+#endif
 
     if( h->param.psz_cqm_file )
         CHECKED_PARAM_STRDUP( h->param.psz_cqm_file, &h->param, h->param.psz_cqm_file );
@@ -1763,12 +1774,12 @@ x264_t *x264_encoder_open( x264_param_t *param, void *api )
 #endif
 
 #if HAVE_CUDA
-    if( h->param.analyse.i_gpu_me && h->param.b_interlaced )
+    if( h->gpu.i_gpu_me && h->param.b_interlaced )
     {
         x264_log( h, X264_LOG_WARNING, "GPU ME: interlaced coding is not supported, falling back to CPU\n" );
-        h->param.analyse.i_gpu_me = 0;
+        h->gpu.i_gpu_me = 0;
     }
-    if( h->param.analyse.i_gpu_me )
+    if( h->gpu.i_gpu_me )
     {
         /* The kernels work on whole macroblocks.  x264 allocates its frame
          * planes up to the macroblock grid and replicates the border there
@@ -1778,47 +1789,47 @@ x264_t *x264_encoder_open( x264_param_t *param, void *api )
         int mbw = (h->param.i_width  + 15) >> 4;
         int mbh = (h->param.i_height + 15) >> 4;
         h->gpu_ctx = x264_gpu_create( mbw * 16, mbh * 16,
-                                      X264_GPU_MAX_REFS, h->param.analyse.i_gpu_me_device,
-                                      h->param.analyse.i_gpu_me_backend, BIT_DEPTH );
+                                      X264_GPU_MAX_REFS, h->gpu.i_gpu_me_device,
+                                      h->gpu.i_gpu_me_backend, BIT_DEPTH );
         if( !h->gpu_ctx )
         {
             x264_log( h, X264_LOG_WARNING,
                       "GPU ME: no usable GPU backend, falling back to CPU\n" );
-            h->param.analyse.i_gpu_me = 0;
+            h->gpu.i_gpu_me = 0;
         }
         else
             x264_log( h, X264_LOG_INFO, "GPU ME: %s / %s (%d-bit)\n",
                       x264_gpu_backend_id( h->gpu_ctx ), x264_gpu_name( h->gpu_ctx ),
                       BIT_DEPTH );
     }
-    if( h->param.analyse.i_gpu_la && h->param.b_opencl )
+    if( h->gpu.i_gpu_la && h->param.b_opencl )
     {
         /* The stock OpenCL lookahead replaces the CPU lowres analysis path
          * wholesale, so the GPU lookahead results would never be consumed.
          * Disable it instead of paying for the prep calls. */
         x264_log( h, X264_LOG_WARNING, "GPU lookahead: the stock --opencl lookahead is enabled, disabling GPU lookahead\n" );
-        h->param.analyse.i_gpu_la = 0;
+        h->gpu.i_gpu_la = 0;
     }
-    if( h->param.analyse.i_gpu_la && h->param.b_interlaced )
+    if( h->gpu.i_gpu_la && h->param.b_interlaced )
     {
         x264_log( h, X264_LOG_WARNING, "GPU lookahead: interlaced coding is not supported, falling back to CPU\n" );
-        h->param.analyse.i_gpu_la = 0;
+        h->gpu.i_gpu_la = 0;
     }
-    if( h->param.analyse.i_gpu_la )
+    if( h->gpu.i_gpu_la )
     {
         int mbw = (h->param.i_width  + 15) >> 4;
         int mbh = (h->param.i_height + 15) >> 4;
-        h->gpu_la_ctx = x264_gpu_la_create( mbw, mbh, h->param.analyse.i_gpu_me_device,
-                                            h->param.analyse.i_gpu_me_backend, BIT_DEPTH );
+        h->gpu_la_ctx = x264_gpu_la_create( mbw, mbh, h->gpu.i_gpu_me_device,
+                                            h->gpu.i_gpu_me_backend, BIT_DEPTH );
         if( !h->gpu_la_ctx )
         {
             x264_log( h, X264_LOG_WARNING, "GPU lookahead: no usable GPU backend, falling back to CPU\n" );
-            h->param.analyse.i_gpu_la = 0;
+            h->gpu.i_gpu_la = 0;
         }
         else
             x264_log( h, X264_LOG_INFO, "GPU lookahead: %s / %s (%s mode, %d-bit)\n",
                       x264_gpu_la_backend_id( h->gpu_la_ctx ), x264_gpu_la_name( h->gpu_la_ctx ),
-                      h->param.analyse.i_gpu_la == 2 ? "fast" : "exact", BIT_DEPTH );
+                      h->gpu.i_gpu_la == 2 ? "fast" : "exact", BIT_DEPTH );
     }
 #endif
 
@@ -2543,8 +2554,8 @@ static int gpu_me_analyse_sync( x264_t *h, int nref0, int nref1 )
                              h->fenc->plane[0], h->fenc->i_stride[0],
                              refs0, ids0, strides0, nref0,
                              refs1, ids1, strides1, nref1,
-                             h->param.analyse.i_gpu_me_range,
-                             h->param.analyse.i_gpu_me_radius );
+                             h->gpu.i_gpu_me_range,
+                             h->gpu.i_gpu_me_radius );
 }
 
 /* Run the GPU candidate generator for the current frame after the reference
@@ -2553,13 +2564,13 @@ static int gpu_me_analyse_sync( x264_t *h, int nref0, int nref1 )
  * function, so all coding decisions remain on the CPU. */
 static void gpu_me_analyse( x264_t *h )
 {
-    if( !h->param.analyse.i_gpu_me || !h->gpu_ctx || !h->fenc ||
+    if( !h->gpu.i_gpu_me || !h->gpu_ctx || !h->fenc ||
         h->sh.i_type == SLICE_TYPE_I || h->param.b_interlaced )
         return;
     if( !h->fenc->plane[0] || !h->mb.i_mb_width || !h->mb.i_mb_height )
         return;
 
-    int maxrefs = h->param.analyse.i_gpu_me_refs;
+    int maxrefs = h->gpu.i_gpu_me_refs;
     int nref0 = h->i_ref[0];
     int nref1 = h->i_ref[1];
     if( maxrefs > 0 )
@@ -2593,7 +2604,7 @@ static void gpu_me_analyse( x264_t *h )
         if( gpu_me_analyse_sync( h, nref0, nref1 ) )
         {
             x264_log( h, X264_LOG_WARNING, "GPU ME: analysis failed, disabling GPU ME\n" );
-            h->param.analyse.i_gpu_me = 0;
+            h->gpu.i_gpu_me = 0;
         }
         else if( switched )
             x264_log( h, X264_LOG_WARNING,
@@ -2618,8 +2629,8 @@ static int gpu_me_prefetch_launch( x264_t *h, x264_frame_t *next,
                                    (const uint8_t*)next->plane[0], next->i_stride[0],
                                    refs0, ids0, strides0, n0,
                                    refs1, ids1, strides1, n1,
-                                   h->param.analyse.i_gpu_me_range,
-                                   h->param.analyse.i_gpu_me_radius );
+                                   h->gpu.i_gpu_me_range,
+                                   h->gpu.i_gpu_me_radius );
 }
 
 /* Launch the CUDA analysis for the next frame ahead of time so it overlaps
@@ -2640,7 +2651,7 @@ static void gpu_me_prefetch( x264_t *h )
     }
     if( !async_enabled )
         return;
-    if( !h->param.analyse.i_gpu_me || !h->gpu_ctx || !h->fdec ||
+    if( !h->gpu.i_gpu_me || !h->gpu_ctx || !h->fdec ||
         h->param.b_interlaced || h->param.i_threads != 1 || h->param.rc.b_stat_read )
         return;
     if( x264_gpu_pending_any( h->gpu_ctx ) )
@@ -2661,7 +2672,7 @@ static void gpu_me_prefetch( x264_t *h )
         if( !h->frames.reference[i]->b_corrupt )
             pool[npool++] = h->frames.reference[i];
 
-    int maxrefs = h->param.analyse.i_gpu_me_refs;
+    int maxrefs = h->gpu.i_gpu_me_refs;
     if( maxrefs <= 0 || maxrefs > X264_GPU_MAX_REFS )
         maxrefs = X264_GPU_MAX_REFS;
     int taken[X264_REF_MAX + 3] = {0};
@@ -2741,7 +2752,7 @@ static void gpu_me_prefetch( x264_t *h )
                                     refs1, ids1, strides1, n1 ) )
         {
             x264_log( h, X264_LOG_WARNING, "GPU ME: analysis failed, disabling GPU ME\n" );
-            h->param.analyse.i_gpu_me = 0;
+            h->gpu.i_gpu_me = 0;
         }
         else if( switched )
             x264_log( h, X264_LOG_WARNING,

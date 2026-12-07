@@ -29,6 +29,44 @@ extern "C" {
 #define X264_GPU_BACKEND_CUDA   1
 #define X264_GPU_BACKEND_OPENCL 2
 
+/* Fork-private GPU configuration.  These values deliberately live OUTSIDE
+ * x264_param_t: extending the public struct changes its layout/size and
+ * breaks libx264 ABI compatibility with applications built against stock
+ * x264.h.  They are stored in the internal buffer behind param->opaque and
+ * copied into x264_t at encoder creation. */
+typedef struct x264_gpu_config_t
+{
+    int i_gpu_me;          /* --gpu-me */
+    int i_gpu_la;          /* --gpu-lookahead */
+    int i_gpu_me_range;    /* --gpu-me-range */
+    int i_gpu_me_radius;   /* --gpu-me-radius */
+    int i_gpu_me_refs;     /* --gpu-me-refs */
+    int i_gpu_me_device;   /* --gpu-me-device */
+    int i_gpu_me_backend;  /* --gpu-me-backend */
+    uint32_t set_mask;     /* which options were explicitly set on the CLI */
+} x264_gpu_config_t;
+
+struct x264_param_t;
+
+/* Read the configuration from param->opaque, or return the defaults when no
+ * internal buffer has been allocated.  The returned pointer must not be
+ * freed.  x264_gpu_config_mutable() allocates the internal buffer if needed
+ * and returns the writable configuration (NULL only on allocation failure). */
+const x264_gpu_config_t *x264_gpu_config_get( const struct x264_param_t *param );
+x264_gpu_config_t *x264_gpu_config_mutable( struct x264_param_t *param );
+/* Apply X264_GPU_ME / X264_GPU_LOOKAHEAD / X264_GPU_BACKEND (and optional
+ * X264_GPU_ME_RANGE / RADIUS / REFS / DEVICE) to fields that were not
+ * explicitly set on the CLI.  CLI options always take precedence. */
+void x264_gpu_config_apply_env( x264_gpu_config_t *config );
+
+#define X264_GPU_SET_ME       (1u << 0)
+#define X264_GPU_SET_LA       (1u << 1)
+#define X264_GPU_SET_RANGE    (1u << 2)
+#define X264_GPU_SET_RADIUS   (1u << 3)
+#define X264_GPU_SET_REFS     (1u << 4)
+#define X264_GPU_SET_DEVICE   (1u << 5)
+#define X264_GPU_SET_BACKEND  (1u << 6)
+
 typedef struct
 {
     int16_t  mv[2];   /* full-pel, relative to the block origin */

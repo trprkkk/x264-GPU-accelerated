@@ -368,7 +368,7 @@ static void me_search_ref_internal( x264_t *h, x264_me_t *m, int16_t (*mvc)[2], 
      *   mode 3: seed every partition and skip the CPU fullpel search         */
     int b_gpu_fpel = 0;
 #if HAVE_CUDA
-    int i_gpu_mode = h->param.analyse.i_gpu_me;
+    int i_gpu_mode = h->gpu.i_gpu_me;
     /* m->i_list is set to 0/1 only for the encoder's full-resolution search;
      * the lookahead's lowres ME uses -1 and must not receive candidates. */
     if( i_gpu_mode && m->i_list >= 0 && h->fenc && h->fenc->gpu_me && !h->mb.b_interlaced &&

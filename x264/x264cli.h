@@ -28,6 +28,7 @@
 #define X264_CLI_H
 
 #include "common/base.h"
+#include "common/gpu.h"
 
 /* In microseconds */
 #define UPDATE_INTERVAL 250000

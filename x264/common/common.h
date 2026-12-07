@@ -28,6 +28,7 @@
 #define X264_COMMON_H
 
 #include "base.h"
+#include "gpu.h"
 
 /* Macros for templating function calls according to bit depth */
 #define x264_template(w) x264_glue3(x264, BIT_DEPTH, w)
@@ -758,6 +759,7 @@ struct x264_t
     x264_lookahead_t *lookahead;
 
 #if HAVE_CUDA
+    x264_gpu_config_t gpu; /* fork-private GPU options, copied from param->opaque */
     void *gpu_ctx; /* x264_gpu_ctx_t, created by x264_encoder_open */
     void *gpu_la_ctx; /* lookahead accelerator (lowres), same backends */
 #endif

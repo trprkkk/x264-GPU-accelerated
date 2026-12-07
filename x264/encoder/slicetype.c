@@ -1097,9 +1097,9 @@ static int slicetype_frame_cost( x264_t *h, x264_mb_analysis_t *a,
          * integer-pel start vectors instead.  The weights must be analysed
          * first (the tables have to match the plane me_search will read).
          * Any failure leaves the corresponding part on the CPU. */
-        if( h->gpu_la_ctx && h->param.analyse.i_gpu_la )
+        if( h->gpu_la_ctx && h->gpu.i_gpu_la )
         {
-            int i_la_mode = h->param.analyse.i_gpu_la;
+            int i_la_mode = h->gpu.i_gpu_la;
             int b_prof = x264_gpu_la_prof_init();
             double t_prep0 = b_prof ? x264_gpu_la_prof_now() : 0.0;
             gpu_la_prep_intra( h, fenc );

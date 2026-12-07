@@ -4,9 +4,11 @@
 #   2) GPU modes run and exit cleanly
 #   3) GPU mode output is decodable (if ffmpeg is available)
 #   4) 10-bit encoding is GPU-accelerated (CPU fallback without a usable GPU)
-#      and --gpu-lookahead (exact mode / fast-mode warning) works
+#      and --gpu-lookahead (exact/fast modes) works
 #   5) repeated GPU-mode runs are deterministic (identical SHA-1)
 #   6) GPU modes do not change frame-type decisions vs mode 0
+#   7) public x264_param_t stays stock ABI-compatible, and X264_GPU_* env
+#      options work with explicit CLI options taking precedence
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File selftest.ps1 [-Ffmpeg <path>]
 #   ffmpeg/ffprobe are located on PATH (or passed with -Ffmpeg); the decode and
 #   frame-type checks are skipped when they are unavailable.
@@ -98,6 +100,31 @@ if( $LASTEXITCODE -eq 0 -and $la2Log -match "GPU lookahead: \S+ / .+fast mode" )
 elseif( $la2Log -match "GPU lookahead: no usable GPU backend" )
     { Write-Host "WARN: no usable GPU backend, fast mode ran on the CPU" -ForegroundColor Yellow }
 else { Write-Host "FAIL: --gpu-lookahead 2 (fast mode) failed (exit $LASTEXITCODE)" -ForegroundColor Red; $fail = 1 }
+
+# 3c) libx264 ABI: the public parameter struct must stay stock-compatible.
+#     Fork GPU options live behind param->opaque, never in x264_param_t itself.
+$abiFields = Select-String -Path "x264\x264.h" -Pattern "i_gpu_me|i_gpu_la|i_gpu_me_range|i_gpu_me_backend" -Quiet
+if( -not $abiFields ) { Write-Host "PASS: public x264_param_t remains stock ABI-compatible" -ForegroundColor Green }
+else { Write-Host "FAIL: fork fields leaked into the public x264_param_t ABI" -ForegroundColor Red; $fail = 1 }
+# Environment-variable activation for existing GUIs; explicit CLI wins over env.
+$env:X264_GPU_ME = "2"
+& $exe "--preset" "medium" @common $yuv "-o" "NUL" 2> "testdata\st_env_me.log"
+$envMeLog = Get-Content "testdata\st_env_me.log" -Raw
+if( $envMeLog -match "GPU ME: \S+ / " ) { Write-Host "PASS: X264_GPU_ME enables the GPU without CLI options" -ForegroundColor Green }
+elseif( $envMeLog -match "GPU ME: no usable GPU backend" ) { Write-Host "WARN: no usable GPU backend, env-only run used the CPU" -ForegroundColor Yellow }
+else { Write-Host "FAIL: X264_GPU_ME was not applied" -ForegroundColor Red; $fail = 1 }
+& $exe "--preset" "medium" "--gpu-me" "0" @common $yuv "-o" "NUL" 2> "testdata\st_env_off.log"
+$envOffLog = Get-Content "testdata\st_env_off.log" -Raw
+if( $envOffLog -notmatch "GPU ME: (cuda|opencl) / " ) { Write-Host "PASS: explicit --gpu-me 0 overrides X264_GPU_ME" -ForegroundColor Green }
+else { Write-Host "FAIL: CLI option did not override the environment" -ForegroundColor Red; $fail = 1 }
+Remove-Item Env:\X264_GPU_ME -ErrorAction SilentlyContinue
+$env:X264_GPU_LOOKAHEAD = "1"
+& $exe "--preset" "medium" @common $yuv "-o" "NUL" 2> "testdata\st_env_la.log"
+$envLaLog = Get-Content "testdata\st_env_la.log" -Raw
+if( $envLaLog -match "GPU lookahead: \S+ / .+exact mode" ) { Write-Host "PASS: X264_GPU_LOOKAHEAD enables exact mode" -ForegroundColor Green }
+elseif( $envLaLog -match "GPU lookahead: no usable GPU backend" ) { Write-Host "WARN: no usable GPU backend, env-only lookahead used the CPU" -ForegroundColor Yellow }
+else { Write-Host "FAIL: X264_GPU_LOOKAHEAD was not applied" -ForegroundColor Red; $fail = 1 }
+Remove-Item Env:\X264_GPU_LOOKAHEAD -ErrorAction SilentlyContinue
 
 # 4) determinism: repeated runs of the same GPU mode must be bit-identical
 $detCommon = @("--preset","slow","--crf","23","--threads","1","--frames","80","--input-res","1280x720","--fps","30")
@@ -225,7 +252,7 @@ if( $fbLog -match "GPU ME: cuda" )
 }
 else { Write-Host "SKIP: CUDA backend is not the initial backend, cannot verify fallback" -ForegroundColor Yellow }
 
-Remove-Item testdata\st_*.264,testdata\st_10bit.log,testdata\st_gpu.log,testdata\st_la.log,testdata\st_la2.log,testdata\st_1080.log,testdata\st_stats.log,testdata\st_stats.log.mbtree,testdata\st.qpfile,testdata\st_ocl_a.log,testdata\st_ocl_b.log,testdata\st_fb.log -ErrorAction SilentlyContinue
+Remove-Item testdata\st_*.264,testdata\st_10bit.log,testdata\st_gpu.log,testdata\st_la.log,testdata\st_la2.log,testdata\st_env_me.log,testdata\st_env_off.log,testdata\st_env_la.log,testdata\st_1080.log,testdata\st_stats.log,testdata\st_stats.log.mbtree,testdata\st.qpfile,testdata\st_ocl_a.log,testdata\st_ocl_b.log,testdata\st_fb.log -ErrorAction SilentlyContinue
 
 
 if( $fail ) { Write-Host "SELFTEST FAILED" -ForegroundColor Red; exit 1 }

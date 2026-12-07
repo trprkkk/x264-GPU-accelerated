@@ -799,14 +799,14 @@ static void help( x264_param_t *defaults, int longhelp )
         "                                  - tesa: hadamard exhaustive search (slow)\n" );
     else H1( "                                  - dia, hex, umh\n" );
     H2( "      --merange <integer>     Maximum motion vector search range [%d]\n", defaults->analyse.i_me_range );
-    H2( "      --gpu-me <integer>      CUDA motion search: 0=off, 1=seed 16x16, 2=seed+local(+-4), 3=no CPU fullpel, 4=seed+local(+-1) [%d]\n", defaults->analyse.i_gpu_me );
+    H2( "      --gpu-me <integer>      CUDA motion search: 0=off, 1=seed 16x16, 2=seed+local(+-4), 3=no CPU fullpel, 4=seed+local(+-1) [%d]\n", x264_gpu_config_get( defaults )->i_gpu_me );
     H2( "      --gpu-lookahead <int>   GPU lookahead: 0=off, 1=exact (identical to CPU lookahead),\n"
-        "                              2=fast (GPU proposals, output differs from CPU) [%d]\n", defaults->analyse.i_gpu_la );
-    H2( "      --gpu-me-range <int>    GPU coarse search range in luma pixels [%d]\n", defaults->analyse.i_gpu_me_range );
-    H2( "      --gpu-me-radius <int>   GPU fullpel refinement radius [%d]\n", defaults->analyse.i_gpu_me_radius );
-    H2( "      --gpu-me-refs <int>     Maximum references analysed on the GPU, 0=all [%d]\n", defaults->analyse.i_gpu_me_refs );
-    H2( "      --gpu-me-device <int>   CUDA device index [%d]\n", defaults->analyse.i_gpu_me_device );
-    H2( "      --gpu-me-backend <int>  GPU backend: 0=auto (CUDA then OpenCL), 1=CUDA, 2=OpenCL [%d]\n", defaults->analyse.i_gpu_me_backend );
+        "                              2=fast (GPU proposals, output differs from CPU) [%d]\n", x264_gpu_config_get( defaults )->i_gpu_la );
+    H2( "      --gpu-me-range <int>    GPU coarse search range in luma pixels [%d]\n", x264_gpu_config_get( defaults )->i_gpu_me_range );
+    H2( "      --gpu-me-radius <int>   GPU fullpel refinement radius [%d]\n", x264_gpu_config_get( defaults )->i_gpu_me_radius );
+    H2( "      --gpu-me-refs <int>     Maximum references analysed on the GPU, 0=all [%d]\n", x264_gpu_config_get( defaults )->i_gpu_me_refs );
+    H2( "      --gpu-me-device <int>   CUDA device index [%d]\n", x264_gpu_config_get( defaults )->i_gpu_me_device );
+    H2( "      --gpu-me-backend <int>  GPU backend: 0=auto (CUDA then OpenCL), 1=CUDA, 2=OpenCL [%d]\n", x264_gpu_config_get( defaults )->i_gpu_me_backend );
     H2( "      --mvrange <integer>     Maximum motion vector length [-1 (auto)]\n" );
     H2( "      --mvrange-thread <int>  Minimum buffer between threads [-1 (auto)]\n" );
     H1( "  -m, --subme <integer>       Subpixel motion estimation and mode decision [%d]\n", defaults->analyse.i_subpel_refine );

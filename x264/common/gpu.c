@@ -14,6 +14,48 @@
 #include "gpu.h"
 
 #include <stdlib.h>
+#include <string.h>
+
+static int gpu_env_int( const char *name, int *value )
+{
+    const char *s = getenv( name );
+    if( !s || !*s )
+        return 0;
+    char *end = NULL;
+    long v = strtol( s, &end, 0 );
+    if( end == s )
+        return 0;
+    *value = (int)v;
+    return 1;
+}
+
+void x264_gpu_config_apply_env( x264_gpu_config_t *config )
+{
+    if( !config )
+        return;
+    int v;
+#define GPU_ENV_INT( env, bit, field ) \
+    if( !(config->set_mask & (bit)) && gpu_env_int( env, &v ) ) config->field = v
+    GPU_ENV_INT( "X264_GPU_ME", X264_GPU_SET_ME, i_gpu_me );
+    GPU_ENV_INT( "X264_GPU_LOOKAHEAD", X264_GPU_SET_LA, i_gpu_la );
+    GPU_ENV_INT( "X264_GPU_ME_RANGE", X264_GPU_SET_RANGE, i_gpu_me_range );
+    GPU_ENV_INT( "X264_GPU_ME_RADIUS", X264_GPU_SET_RADIUS, i_gpu_me_radius );
+    GPU_ENV_INT( "X264_GPU_ME_REFS", X264_GPU_SET_REFS, i_gpu_me_refs );
+    GPU_ENV_INT( "X264_GPU_ME_DEVICE", X264_GPU_SET_DEVICE, i_gpu_me_device );
+#undef GPU_ENV_INT
+    if( !(config->set_mask & X264_GPU_SET_BACKEND) )
+    {
+        const char *s = getenv( "X264_GPU_BACKEND" );
+        if( s && *s )
+        {
+            if( !strcmp( s, "cuda" ) )        config->i_gpu_me_backend = X264_GPU_BACKEND_CUDA;
+            else if( !strcmp( s, "opencl" ) ) config->i_gpu_me_backend = X264_GPU_BACKEND_OPENCL;
+            else if( !strcmp( s, "auto" ) )   config->i_gpu_me_backend = X264_GPU_BACKEND_AUTO;
+            else if( gpu_env_int( "X264_GPU_BACKEND", &v ) )
+                config->i_gpu_me_backend = v;
+        }
+    }
+}
 
 typedef struct
 {

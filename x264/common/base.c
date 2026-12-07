@@ -25,6 +25,7 @@
  *****************************************************************************/
 
 #include "base.h"
+#include "gpu.h"
 
 #include <ctype.h>
 
@@ -206,11 +207,42 @@ error:
 typedef struct {
     int size;
     int count;
+    x264_gpu_config_t gpu;
     void *ptr[];
 } strdup_buffer;
 
 #define BUFFER_OFFSET (int)offsetof(strdup_buffer, ptr)
 #define BUFFER_DEFAULT_SIZE 16
+
+static const x264_gpu_config_t x264_gpu_defaults =
+{
+    0, 0, 64, 2, 2, 0, 0, 0
+};
+
+const x264_gpu_config_t *x264_gpu_config_get( const x264_param_t *param )
+{
+    if( param && param->opaque )
+        return &((const strdup_buffer*)param->opaque)->gpu;
+    return &x264_gpu_defaults;
+}
+
+x264_gpu_config_t *x264_gpu_config_mutable( x264_param_t *param )
+{
+    if( !param )
+        return NULL;
+    strdup_buffer *buf = param->opaque;
+    if( !buf )
+    {
+        buf = malloc( BUFFER_OFFSET + BUFFER_DEFAULT_SIZE * sizeof(void *) );
+        if( !buf )
+            return NULL;
+        buf->size = BUFFER_DEFAULT_SIZE;
+        buf->count = 0;
+        buf->gpu = x264_gpu_defaults;
+        param->opaque = buf;
+    }
+    return &buf->gpu;
+}
 
 char *x264_param_strdup( x264_param_t *param, const char *src )
 {
@@ -222,6 +254,7 @@ char *x264_param_strdup( x264_param_t *param, const char *src )
             goto fail;
         buf->size = BUFFER_DEFAULT_SIZE;
         buf->count = 0;
+        buf->gpu = x264_gpu_defaults;
         param->opaque = buf;
     }
     else if( buf->count == buf->size )
@@ -441,13 +474,9 @@ REALIGN_STACK void x264_param_default( x264_param_t *param )
     param->analyse.b_psy = 1;
     param->analyse.f_psy_trellis = 0;
     param->analyse.i_me_range = 16;
-    param->analyse.i_gpu_me = 0;
-    param->analyse.i_gpu_la = 0;
-    param->analyse.i_gpu_me_range = 64;
-    param->analyse.i_gpu_me_radius = 2;
-    param->analyse.i_gpu_me_refs = 2;
-    param->analyse.i_gpu_me_device = 0;
-    param->analyse.i_gpu_me_backend = 0;
+    x264_gpu_config_t *gpu = x264_gpu_config_mutable( param );
+    if( gpu )
+        *gpu = x264_gpu_defaults;
     param->analyse.i_subpel_refine = 7;
     param->analyse.b_mixed_references = 1;
     param->analyse.b_chroma_me = 1;
@@ -1273,19 +1302,47 @@ REALIGN_STACK int x264_param_parse( x264_param_t *p, const char *name, const cha
     OPT2("merange", "me-range")
         p->analyse.i_me_range = atoi(value);
     OPT("gpu-me")
-        p->analyse.i_gpu_me = atoi(value);
+    {
+        x264_gpu_config_t *g = x264_gpu_config_mutable( p );
+        if( g ) { g->i_gpu_me = atoi(value); g->set_mask |= X264_GPU_SET_ME; }
+    }
     OPT("gpu-lookahead")
-        p->analyse.i_gpu_la = atoi(value);
+    {
+        x264_gpu_config_t *g = x264_gpu_config_mutable( p );
+        if( g ) { g->i_gpu_la = atoi(value); g->set_mask |= X264_GPU_SET_LA; }
+    }
     OPT("gpu-me-range")
-        p->analyse.i_gpu_me_range = atoi(value);
+    {
+        x264_gpu_config_t *g = x264_gpu_config_mutable( p );
+        if( g ) { g->i_gpu_me_range = atoi(value); g->set_mask |= X264_GPU_SET_RANGE; }
+    }
     OPT("gpu-me-radius")
-        p->analyse.i_gpu_me_radius = atoi(value);
+    {
+        x264_gpu_config_t *g = x264_gpu_config_mutable( p );
+        if( g ) { g->i_gpu_me_radius = atoi(value); g->set_mask |= X264_GPU_SET_RADIUS; }
+    }
     OPT("gpu-me-refs")
-        p->analyse.i_gpu_me_refs = atoi(value);
+    {
+        x264_gpu_config_t *g = x264_gpu_config_mutable( p );
+        if( g ) { g->i_gpu_me_refs = atoi(value); g->set_mask |= X264_GPU_SET_REFS; }
+    }
     OPT("gpu-me-device")
-        p->analyse.i_gpu_me_device = atoi(value);
+    {
+        x264_gpu_config_t *g = x264_gpu_config_mutable( p );
+        if( g ) { g->i_gpu_me_device = atoi(value); g->set_mask |= X264_GPU_SET_DEVICE; }
+    }
     OPT("gpu-me-backend")
-        p->analyse.i_gpu_me_backend = atoi(value);
+    {
+        x264_gpu_config_t *g = x264_gpu_config_mutable( p );
+        if( g )
+        {
+            if( !strcmp( value, "cuda" ) )          g->i_gpu_me_backend = X264_GPU_BACKEND_CUDA;
+            else if( !strcmp( value, "opencl" ) )   g->i_gpu_me_backend = X264_GPU_BACKEND_OPENCL;
+            else if( !strcmp( value, "auto" ) )     g->i_gpu_me_backend = X264_GPU_BACKEND_AUTO;
+            else                                    g->i_gpu_me_backend = atoi(value);
+            g->set_mask |= X264_GPU_SET_BACKEND;
+        }
+    }
     OPT2("mvrange", "mv-range")
         p->analyse.i_mv_range = atoi(value);
     OPT2("mvrange-thread", "mv-range-thread")
@@ -1478,12 +1535,13 @@ char *x264_param2string( x264_param_t *p, int b_res )
         s += sprintf( s, " psy_rd=%.2f:%.2f", p->analyse.f_psy_rd, p->analyse.f_psy_trellis );
     s += sprintf( s, " mixed_ref=%d", p->analyse.b_mixed_references );
     s += sprintf( s, " me_range=%d", p->analyse.i_me_range );
-    if( p->analyse.i_gpu_me )
-        s += sprintf( s, " gpu_me=%d:%d:%d:%d:%d", p->analyse.i_gpu_me,
-                      p->analyse.i_gpu_me_range, p->analyse.i_gpu_me_radius,
-                      p->analyse.i_gpu_me_refs, p->analyse.i_gpu_me_device );
-    if( p->analyse.i_gpu_la )
-        s += sprintf( s, " gpu_la=%d:%d", p->analyse.i_gpu_la, p->analyse.i_gpu_me_device );
+    const x264_gpu_config_t *gpu = x264_gpu_config_get( p );
+    if( gpu->i_gpu_me )
+        s += sprintf( s, " gpu_me=%d:%d:%d:%d:%d", gpu->i_gpu_me,
+                      gpu->i_gpu_me_range, gpu->i_gpu_me_radius,
+                      gpu->i_gpu_me_refs, gpu->i_gpu_me_device );
+    if( gpu->i_gpu_la )
+        s += sprintf( s, " gpu_la=%d:%d", gpu->i_gpu_la, gpu->i_gpu_me_device );
     s += sprintf( s, " chroma_me=%d", p->analyse.b_chroma_me );
     s += sprintf( s, " trellis=%d", p->analyse.i_trellis );
     s += sprintf( s, " 8x8dct=%d", p->analyse.b_transform_8x8 );
